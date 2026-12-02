@@ -5,6 +5,7 @@ import com.justread.core.data.repository.CollectionRepository
 import com.justread.core.data.repository.LibrarySearchRepository
 import com.justread.core.data.repository.TagRepository
 import com.justread.core.model.Book
+import com.justread.core.model.BookIndexingStatus
 import com.justread.core.model.Collection
 import com.justread.core.model.LibraryFilter
 import com.justread.core.model.LibraryFilterCategory
@@ -155,6 +156,48 @@ class MainScreenViewModelTest {
       } as MainScreenUiState.Success
     assertEquals(4, expandedState.expandedSearchMatches["b1"]?.size)
   }
+
+  @Test
+  fun hasPendingIndexing_reflectsUnfilteredLibraryEvenWhenActiveFilterHidesIndexingBook() = runTest {
+    val books =
+      listOf(
+        Book(
+          id = "fav-indexed",
+          title = "Favorite Done",
+          fileUri = "fav.pdf",
+          totalPages = 10,
+          isFavorite = true,
+          indexingStatus = BookIndexingStatus.INDEXED,
+        ),
+        Book(
+          id = "nonfav-indexing",
+          title = "Background Indexing Book",
+          fileUri = "bg.pdf",
+          totalPages = 200,
+          isFavorite = false,
+          indexingStatus = BookIndexingStatus.INDEXING,
+        ),
+      )
+    val viewModel =
+      MainScreenViewModel(
+        bookRepository = FakeBookRepository(books),
+        collectionRepository = FakeCollectionRepository(),
+        tagRepository = FakeTagRepository(),
+        searchRepository = FakeSearchRepository(),
+      )
+
+    viewModel.selectFilterCategory(LibraryFilterCategory.FAVORITES)
+    advanceUntilIdle()
+    val favState =
+      viewModel.uiState.first {
+        it is MainScreenUiState.Success &&
+          it.filter.category == LibraryFilterCategory.FAVORITES &&
+          it.books.size == 1
+      } as MainScreenUiState.Success
+
+    assertEquals(listOf("fav-indexed"), favState.books.map { it.id })
+    assertTrue(favState.hasPendingIndexing)
+  }
 }
 
 private class FakeBookRepository(
@@ -196,6 +239,14 @@ private class FakeBookRepository(
               .thenByDescending { it.lastOpenedEpochMs ?: 0L },
           )
         LibrarySort.DATE_ADDED_DESC -> filtered.sortedByDescending { it.dateAddedEpochMs }
+      }
+    }
+
+  override fun observeHasPendingIndexing(): Flow<Boolean> =
+    booksFlow.map { list ->
+      list.any {
+        it.indexingStatus == BookIndexingStatus.PENDING ||
+          it.indexingStatus == BookIndexingStatus.INDEXING
       }
     }
 

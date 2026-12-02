@@ -7,7 +7,6 @@ import com.justread.core.data.repository.CollectionRepository
 import com.justread.core.data.repository.LibrarySearchRepository
 import com.justread.core.data.repository.TagRepository
 import com.justread.core.model.Book
-import com.justread.core.model.BookIndexingStatus
 import com.justread.core.model.Collection
 import com.justread.core.model.LibraryFilter
 import com.justread.core.model.LibraryFilterCategory
@@ -81,11 +80,13 @@ class MainScreenViewModel(
       searchQueryState,
       searchResultsFlow,
       expandedMatchesState,
-    ) { query, results, expanded ->
+      bookRepository.observeHasPendingIndexing(),
+    ) { query, results, expanded, hasPendingIndexing ->
       SearchSnapshot(
         query = query,
         results = results,
         expandedMatches = expanded,
+        hasPendingIndexing = hasPendingIndexing,
       )
     }
 
@@ -100,11 +101,6 @@ class MainScreenViewModel(
         error != null -> MainScreenUiState.Error(error)
         isLoading && library.books.isEmpty() -> MainScreenUiState.Loading
         else -> {
-          val hasPending =
-            library.books.any {
-              it.indexingStatus == BookIndexingStatus.PENDING ||
-                it.indexingStatus == BookIndexingStatus.INDEXING
-            }
           MainScreenUiState.Success(
             books = library.books,
             collections = library.collections,
@@ -114,7 +110,7 @@ class MainScreenViewModel(
             searchQuery = search.query,
             searchResults = search.results,
             expandedSearchMatches = search.expandedMatches,
-            hasPendingIndexing = hasPending,
+            hasPendingIndexing = search.hasPendingIndexing,
           )
         }
       }
@@ -266,6 +262,7 @@ class MainScreenViewModel(
     val query: String,
     val results: List<SearchResultGroup>,
     val expandedMatches: Map<String, List<SearchMatchSnippet>>,
+    val hasPendingIndexing: Boolean,
   )
 
   companion object {

@@ -19,6 +19,9 @@ interface BookRepository {
     sort: LibrarySort = LibrarySort.LAST_OPENED_DESC,
   ): Flow<List<Book>>
 
+  /** Emits true whenever any book in the library (unfiltered) is pending or actively indexing. */
+  fun observeHasPendingIndexing(): Flow<Boolean>
+
   /** Reactive stream of a single book (including Collection, Tags, Bookmarks). */
   fun observeBook(bookId: String): Flow<Book?>
 

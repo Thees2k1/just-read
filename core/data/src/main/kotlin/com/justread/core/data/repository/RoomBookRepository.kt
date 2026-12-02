@@ -61,6 +61,9 @@ class RoomBookRepository(
       )
       .map { rows -> rows.map { it.toDomain() } }
 
+  override fun observeHasPendingIndexing(): Flow<Boolean> =
+    bookDao.observePendingIndexingCount().map { count -> count > 0 }
+
   override fun observeBook(bookId: String): Flow<Book?> =
     bookDao.observeBookWithDetails(bookId).map { it?.toDomain() }
 

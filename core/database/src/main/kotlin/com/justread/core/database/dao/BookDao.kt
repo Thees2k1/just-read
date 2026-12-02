@@ -67,6 +67,9 @@ interface BookDao {
   @Query("SELECT COUNT(*) FROM books")
   suspend fun countBooks(): Int
 
+  @Query("SELECT COUNT(*) FROM books WHERE indexing_status IN ('PENDING', 'INDEXING')")
+  fun observePendingIndexingCount(): Flow<Int>
+
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun upsertBook(book: BookEntity)
 
