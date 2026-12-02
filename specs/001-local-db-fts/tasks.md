@@ -233,3 +233,14 @@ T035 [US3] MainScreen search bar + book-grouped FTS results UI
 3. **Increment 3 (US3)**: Instant offline FTS4 search with book-grouped ranked snippets and direct page jump.
 4. **Increment 4 (US4)**: Low-RAM chunked WorkManager PDF text/TOC indexing + fault resilience & relink recovery.
 5. **Increment 5 (US5 + Phase 8)**: Verified sample license metadata, privacy audit, Compose UI tests, 16 KB check, and CI green.
+
+
+---
+
+## Phase 9: Convergence
+
+**Purpose**: Close remaining partial gaps identified by `/speckit-converge` against `spec.md`, `plan.md`, `tasks.md`, and `constitution.md`.
+
+- [X] T047 Refactor `core/data/src/main/kotlin/com/justread/core/data/indexing/WorkManagerIndexingScheduler.kt` to enqueue all book and pending-sweep indexing jobs sequentially on a single unique WorkManager chain (`"justread_pdf_indexing"`) using `ExistingWorkPolicy.APPEND_OR_REPLACE` (preserving per-book cancellation tags) and add a WorkManager test in `core/data/src/test/kotlin/com/justread/core/data/indexing/WorkManagerIndexingSchedulerTest.kt` per FR-010, plan: research.md §3, T038 (partial)
+- [X] T048 Add JVM integration tests for `RoomLibrarySearchRepository` (`searchGrouped` preview limit, source ranking, and `getAllMatchesForBook` expansion against Room FTS4 + `BundledSQLiteDriver`) in `core/data/src/test/kotlin/com/justread/core/data/repository/RoomLibrarySearchRepositoryTest.kt` per FR-008, T032, Constitution IV (partial)
+- [X] T049 Compute `hasPendingIndexing` in `app/src/main/kotlin/com/justread/app/ui/main/MainScreenViewModel.kt` from an unfiltered `BookDao` pending/indexing count flow (instead of the filtered `library.books` list) and add a unit test case in `app/src/test/kotlin/com/justread/app/ui/main/MainScreenViewModelTest.kt` per US3/AC5, FR-008 (partial)
