@@ -8,7 +8,8 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import java.io.File
+import com.justread.core.data.file.AndroidDocumentSourceResolver
+import com.justread.core.data.file.DocumentSourceResolver
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -19,33 +20,33 @@ import kotlinx.coroutines.withContext
  * Thread-safe wrapper around Android's [PdfRenderer].
  *
  * Android's [PdfRenderer] allows only a single [PdfRenderer.Page] open at a time;
- * [renderMutex] serializes all open/render/close operations (matching UWP's SemaphoreSlim).
+ * [renderMutex] serializes all open/render/close operations.
  */
-class PdfDocumentManager(private val context: Context) {
+class PdfDocumentManager(
+  private val documentSourceResolver: DocumentSourceResolver,
+) {
+
+  constructor(context: Context) : this(AndroidDocumentSourceResolver(context))
 
   private val renderMutex = Mutex()
   private var fileDescriptor: ParcelFileDescriptor? = null
   private var renderer: PdfRenderer? = null
 
-  /** Opens a PDF from `asset:///...` or a file inside [Context.getFilesDir] and returns page count. */
+  /** Opens a PDF from `content://`, `asset:///...`, or a legacy `filesDir` file and returns page count. */
   suspend fun open(sourcePath: String): Int =
     withContext(Dispatchers.IO) {
       renderMutex.withLock {
         closeInternal()
-        val file = resolvePdfFile(sourcePath)
-        val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-        val pdfRenderer = PdfRenderer(pfd)
-        fileDescriptor = pfd
-        renderer = pdfRenderer
-        pdfRenderer.pageCount
-      }
-    }
-
-  /** Counts pages in a standalone local PDF file without replacing the active reader document. */
-  suspend fun countPages(file: File): Int =
-    withContext(Dispatchers.IO) {
-      ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-        PdfRenderer(pfd).use { it.pageCount }
+        val pfd = documentSourceResolver.openFileDescriptor(sourcePath)
+        try {
+          val pdfRenderer = PdfRenderer(pfd)
+          fileDescriptor = pfd
+          renderer = pdfRenderer
+          pdfRenderer.pageCount
+        } catch (t: Throwable) {
+          runCatching { pfd.close() }
+          throw t
+        }
       }
     }
 
@@ -77,28 +78,14 @@ class PdfDocumentManager(private val context: Context) {
   }
 
   private fun closeInternal() {
-    renderer?.close()
+    runCatching { renderer?.close() }
     renderer = null
-    fileDescriptor?.close()
+    runCatching { fileDescriptor?.close() }
     fileDescriptor = null
   }
 
-  private fun resolvePdfFile(sourcePath: String): File {
-    if (sourcePath.startsWith(ASSET_PREFIX)) {
-      val assetName = sourcePath.removePrefix(ASSET_PREFIX)
-      val cachedAsset = File(context.filesDir, "asset_$assetName")
-      if (!cachedAsset.exists()) {
-        context.assets.open(assetName).use { input ->
-          cachedAsset.outputStream().use { output -> input.copyTo(output) }
-        }
-      }
-      return cachedAsset
-    }
-    return File(context.filesDir, sourcePath)
-  }
-
   companion object {
-    const val ASSET_PREFIX = "asset:///"
+    const val ASSET_PREFIX = DocumentSourceResolver.ASSET_PREFIX
     private const val MIN_RENDER_WIDTH_PX = 360
     private const val MAX_RENDER_WIDTH_PX = 2048
   }

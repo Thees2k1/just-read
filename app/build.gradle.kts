@@ -112,6 +112,10 @@ kotlin {
 }
 
 dependencies {
+  implementation(project(":core:model"))
+  implementation(project(":core:database"))
+  implementation(project(":core:data"))
+
   val composeBom = platform(libs.androidx.compose.bom)
   implementation(composeBom)
   androidTestImplementation(composeBom)
@@ -121,6 +125,8 @@ dependencies {
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.activity.compose)
   implementation(libs.kotlinx.serialization.json)
+  implementation(libs.androidx.work.runtime.ktx)
+  implementation(libs.pdfbox.android)
 
   // Arch Components
   implementation(libs.androidx.lifecycle.runtime.compose)
@@ -141,6 +147,8 @@ dependencies {
   // Local tests: jUnit, coroutines, Android runner
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
+  testImplementation(libs.androidx.test.core)
+  testImplementation(libs.robolectric)
 
   // Instrumented tests: jUnit rules and runners
   androidTestImplementation(libs.androidx.test.core)

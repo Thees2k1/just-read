@@ -1,11 +1,13 @@
 package com.justread.app.ui.create
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,10 +23,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -33,38 +38,105 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.justread.app.data.LocalJsonBookRepository
 
 @Composable
 fun CreateBookScreen(
   viewModel: CreateBookViewModel,
   onBack: () -> Unit,
+  onOpenExisting: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  var showNewCollectionDialog by remember { mutableStateOf(false) }
 
   val pdfPicker =
     rememberLauncherForActivityResult(
       contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
       if (uri != null) {
+        runCatching {
+          context.contentResolver.takePersistableUriPermission(
+            uri,
+            Intent.FLAG_GRANT_READ_URI_PERMISSION,
+          )
+        }
         val displayName = resolveDisplayName(context, uri)
-        viewModel.onPdfSelected(uri, displayName)
+        viewModel.onPdfSelected(uri.toString(), displayName)
       }
     }
+
+  uiState.duplicateBook?.let { existing ->
+    AlertDialog(
+      onDismissRequest = viewModel::dismissDuplicateAndClearSelection,
+      title = { Text("Book Already in Library") },
+      text = {
+        Text(
+          "\"${existing.title}\" already uses this PDF file. Would you like to open the existing book or import a separate copy?",
+        )
+      },
+      confirmButton = {
+        Button(onClick = { onOpenExisting(existing.id) }) {
+          Text("Open existing")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = viewModel::confirmImportSeparateCopy) {
+          Text("Import as separate copy")
+        }
+      },
+    )
+  }
+
+  if (showNewCollectionDialog) {
+    var collectionName by remember { mutableStateOf("") }
+    AlertDialog(
+      onDismissRequest = { showNewCollectionDialog = false },
+      title = { Text("New Collection") },
+      text = {
+        OutlinedTextField(
+          value = collectionName,
+          onValueChange = { collectionName = it },
+          label = { Text("Collection name") },
+          singleLine = true,
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            viewModel.createAndSelectCollection(collectionName)
+            showNewCollectionDialog = false
+          },
+          enabled = collectionName.isNotBlank(),
+        ) {
+          Text("Create")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showNewCollectionDialog = false }) {
+          Text("Cancel")
+        }
+      },
+    )
+  }
 
   Box(modifier = modifier.fillMaxSize()) {
     Scaffold(
@@ -98,6 +170,43 @@ fun CreateBookScreen(
           modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(),
           verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+          Surface(
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier.padding(16.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.PictureAsPdf,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.secondary,
+              )
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = "Linked PDF File",
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                  text = uiState.selectedFileName ?: "Links directly without copying",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+              OutlinedButton(
+                onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
+              ) {
+                Text("Select PDF")
+              }
+            }
+          }
+
           OutlinedTextField(
             value = uiState.title,
             onValueChange = viewModel::onTitleChange,
@@ -116,11 +225,45 @@ fun CreateBookScreen(
             modifier = Modifier.fillMaxWidth(),
           )
 
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = "Collection (Optional)",
+                style = MaterialTheme.typography.labelLarge,
+              )
+              TextButton(onClick = { showNewCollectionDialog = true }) {
+                Icon(Icons.Rounded.Add, contentDescription = null)
+                Text("New")
+              }
+            }
+            Row(
+              modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              FilterChip(
+                selected = uiState.selectedCollectionId == null,
+                onClick = { viewModel.onCollectionSelected(null) },
+                label = { Text("None") },
+              )
+              uiState.availableCollections.forEach { collection ->
+                FilterChip(
+                  selected = uiState.selectedCollectionId == collection.id,
+                  onClick = { viewModel.onCollectionSelected(collection.id) },
+                  label = { Text(collection.name) },
+                )
+              }
+            }
+          }
+
           OutlinedTextField(
-            value = uiState.genresInput,
-            onValueChange = viewModel::onGenresChange,
-            label = { Text("Genres") },
-            placeholder = { Text("Self-Help, Technology (comma separated)") },
+            value = uiState.tagsInput,
+            onValueChange = viewModel::onTagsChange,
+            label = { Text("Tags") },
+            placeholder = { Text("Guide, Kotlin, Notes (comma separated)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
           )
@@ -130,47 +273,20 @@ fun CreateBookScreen(
             onValueChange = viewModel::onDescriptionChange,
             label = { Text("Description") },
             placeholder = { Text("Enter a brief summary") },
-            minLines = 3,
-            maxLines = 5,
+            minLines = 2,
+            maxLines = 4,
             modifier = Modifier.fillMaxWidth(),
           )
 
-          Surface(
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            shape = RoundedCornerShape(14.dp),
+          OutlinedTextField(
+            value = uiState.notes,
+            onValueChange = viewModel::onNotesChange,
+            label = { Text("Personal Notes") },
+            placeholder = { Text("Searchable local notes (never shared)") },
+            minLines = 2,
+            maxLines = 4,
             modifier = Modifier.fillMaxWidth(),
-          ) {
-            Row(
-              modifier = Modifier.padding(16.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.PictureAsPdf,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.secondary,
-              )
-              Column(modifier = Modifier.weight(1f)) {
-                Text(
-                  text = "PDF Source File",
-                  style = MaterialTheme.typography.titleSmall,
-                  fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                  text = uiState.selectedFileName ?: "No PDF selected",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-              OutlinedButton(
-                onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
-              ) {
-                Text("Select PDF")
-              }
-            }
-          }
+          )
 
           uiState.errorMessage?.let { err ->
             Text(
@@ -183,20 +299,23 @@ fun CreateBookScreen(
           Spacer(modifier = Modifier.height(4.dp))
 
           Button(
-            onClick = {
-              viewModel.saveBook(
-                openStream = { uri -> LocalJsonBookRepository.openUriStream(context, uri) },
-                onSuccess = onBack,
-              )
-            },
+            onClick = { viewModel.saveBook(onSuccess = onBack) },
             enabled = !uiState.isSaving,
             colors = ButtonDefaults.buttonColors(
               containerColor = MaterialTheme.colorScheme.primaryContainer,
               contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             ),
-            modifier = Modifier.fillMaxWidth().height(52.dp),
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .semantics { contentDescription = "Save Book" },
           ) {
-            Text("Save Book", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+              text = "Save Book",
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.SemiBold,
+            )
           }
         }
       }
@@ -211,7 +330,7 @@ fun CreateBookScreen(
           CircularProgressIndicator(color = MaterialTheme.colorScheme.primaryContainer)
           Spacer(modifier = Modifier.height(12.dp))
           Text(
-            text = "Saving Book...",
+            text = "Linking Book...",
             color = Color.White,
             fontWeight = FontWeight.SemiBold,
           )

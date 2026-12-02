@@ -1,6 +1,6 @@
 package com.justread.app.ui.reader
 
-import com.justread.app.data.model.ReaderTheme
+import com.justread.app.ui.theme.ReaderTheme
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

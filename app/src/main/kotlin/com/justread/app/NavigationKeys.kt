@@ -7,4 +7,8 @@ import kotlinx.serialization.Serializable
 
 @Serializable data object AddBook : NavKey
 
-@Serializable data class Reader(val bookId: String) : NavKey
+@Serializable
+data class Reader(
+  val bookId: String,
+  val initialPage: Int? = null,
+) : NavKey

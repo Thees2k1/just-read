@@ -3,12 +3,17 @@ package com.justread.app.ui.reader
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.justread.app.data.BookRepository
-import com.justread.app.data.model.Book
-import com.justread.app.data.model.ChapterItem
-import com.justread.app.data.model.ReaderTheme
 import com.justread.app.data.pdf.PdfDocumentManager
+import com.justread.app.ui.theme.ReaderTheme
+import com.justread.core.data.repository.BookRepository
+import com.justread.core.data.repository.IndexingThrottleController
+import com.justread.core.model.Book
+import com.justread.core.model.ChapterItem
+import com.justread.core.model.FileAvailabilityStatus
+import java.io.FileNotFoundException
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +41,7 @@ data class ReaderUiState(
   val currentPageNumber: Int = 1,
   val initialScrollPage: Int = 1,
   val isLoading: Boolean = true,
+  val isFileUnavailable: Boolean = false,
   val errorMessage: String? = null,
   val pages: List<PageUiState> = emptyList(),
   val chapters: List<ChapterItem> = emptyList(),
@@ -54,12 +60,15 @@ data class ReaderUiState(
 
 /**
  * ViewModel for [ReaderScreen], managing PDF opening, sliding-window page rendering
- * guarded by [Mutex], dual zoom, reader themes, bookmarks, and reading progress persistence.
+ * guarded by [Mutex], direct search-to-page jumping, background-indexing yield,
+ * unavailable-file recovery, bookmarks, and reading progress persistence.
  */
 class ReaderViewModel(
   private val bookId: String,
+  private val initialPage: Int? = null,
   private val bookRepository: BookRepository,
   private val pdfManager: PdfDocumentManager,
+  private val indexingThrottleController: IndexingThrottleController = NoOpThrottleController,
 ) : ViewModel() {
 
   private val _uiState = MutableStateFlow(ReaderUiState())
@@ -72,8 +81,9 @@ class ReaderViewModel(
   private var targetRenderWidthPx: Int = DEFAULT_RENDER_WIDTH_PX
 
   init {
+    indexingThrottleController.setForegroundReadingActive(true)
     observeWindowPreloads()
-    loadBook()
+    loadBook(overrideStartPage = initialPage)
   }
 
   private fun observeWindowPreloads() {
@@ -84,46 +94,110 @@ class ReaderViewModel(
     }
   }
 
-  private fun loadBook() {
+  private fun loadBook(overrideStartPage: Int?) {
     viewModelScope.launch {
-      _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+      _uiState.update {
+        it.copy(isLoading = true, isFileUnavailable = false, errorMessage = null)
+      }
       val book = bookRepository.getBookById(bookId)
       if (book == null) {
         _uiState.update {
-          it.copy(isLoading = false, bookTitle = "Book Not Found", errorMessage = "Unable to find book.")
+          it.copy(
+            isLoading = false,
+            bookTitle = "Book Not Found",
+            errorMessage = "Unable to find book.",
+          )
         }
         return@launch
       }
       loadedBook = book
 
+      if (book.fileAvailability == FileAvailabilityStatus.UNAVAILABLE) {
+        _uiState.update {
+          it.copy(
+            isLoading = false,
+            isFileUnavailable = true,
+            bookTitle = book.title,
+            bookmarks = book.bookmarks.map { b -> b.pageNumber }.sorted(),
+            errorMessage = "The linked PDF file could not be accessed.",
+          )
+        }
+        return@launch
+      }
+
       runCatching {
-        val pageCount = pdfManager.open(book.src)
-        val startPage = if (book.currentPage in 1..pageCount) book.currentPage else 1
+        val pageCount = pdfManager.open(book.fileUri)
+        val startPage =
+          when {
+            overrideStartPage != null && overrideStartPage in 1..pageCount -> overrideStartPage
+            book.currentPage in 1..pageCount -> book.currentPage
+            else -> 1
+          }
         val skeletonPages = List(pageCount) { index -> PageUiState(pageIndex = index) }
         val chapters = generateOutline(pageCount)
 
         _uiState.update {
           it.copy(
-            bookTitle = book.name,
+            bookTitle = book.title,
             totalPages = pageCount,
             currentPageNumber = startPage,
             initialScrollPage = startPage,
             pages = skeletonPages,
             chapters = chapters,
-            bookmarks = book.bookmarks.sorted(),
+            bookmarks = book.bookmarks.map { b -> b.pageNumber }.sorted(),
             isLoading = false,
+            isFileUnavailable = false,
           )
         }
+        persistProgress(startPage)
         preloadTriggers.tryEmit(startPage - 1)
       }.onFailure { err ->
+        val isMissingOrRevoked =
+          err is FileNotFoundException ||
+            (err is SecurityException && err.message?.contains("password", ignoreCase = true) != true)
+        if (isMissingOrRevoked) {
+          bookRepository.markFileUnavailable(bookId)
+        }
         _uiState.update {
           it.copy(
             isLoading = false,
-            bookTitle = "Error Loading PDF",
-            errorMessage = err.message ?: "Unable to open PDF",
+            isFileUnavailable = isMissingOrRevoked,
+            bookTitle = book.title,
+            errorMessage =
+              if (isMissingOrRevoked) {
+                "The linked PDF was moved, deleted, or permission was revoked."
+              } else {
+                err.message ?: "Unable to open PDF"
+              },
           )
         }
       }
+    }
+  }
+
+  /** Relinks an unavailable PDF to [newFileUri] while preserving progress and bookmarks. */
+  fun relinkPdf(newFileUri: String) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+      val result = bookRepository.relinkBookFile(bookId, newFileUri)
+      if (result.isSuccess) {
+        loadBook(overrideStartPage = null)
+      } else {
+        _uiState.update {
+          it.copy(
+            isLoading = false,
+            isFileUnavailable = true,
+            errorMessage = result.exceptionOrNull()?.message ?: "Unable to relink PDF.",
+          )
+        }
+      }
+    }
+  }
+
+  fun removeBook(onRemoved: () -> Unit) {
+    viewModelScope.launch {
+      bookRepository.deleteBook(bookId)
+      onRemoved()
     }
   }
 
@@ -172,7 +246,9 @@ class ReaderViewModel(
     viewModelScope.launch {
       val updated = bookRepository.toggleBookmark(bookId, page) ?: return@launch
       loadedBook = updated
-      _uiState.update { it.copy(bookmarks = updated.bookmarks.sorted()) }
+      _uiState.update {
+        it.copy(bookmarks = updated.bookmarks.map { b -> b.pageNumber }.sorted())
+      }
     }
   }
 
@@ -224,9 +300,10 @@ class ReaderViewModel(
   }
 
   private fun persistProgress(pageNumber: Int) {
-    loadedBook = loadedBook?.copy(currentPage = pageNumber)
+    val openedAt = System.currentTimeMillis()
+    loadedBook = loadedBook?.withProgress(pageNumber, openedAt)
     viewModelScope.launch {
-      bookRepository.updateProgress(bookId, pageNumber)
+      bookRepository.updateProgress(bookId, pageNumber, openedAt)
     }
   }
 
@@ -283,9 +360,16 @@ class ReaderViewModel(
 
   override fun onCleared() {
     super.onCleared()
-    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+    indexingThrottleController.setForegroundReadingActive(false)
+    CoroutineScope(Dispatchers.IO).launch {
       pdfManager.close()
     }
+  }
+
+  private object NoOpThrottleController : IndexingThrottleController {
+    override fun setForegroundReadingActive(active: Boolean) = Unit
+
+    override suspend fun awaitSafeToProcessChunk() = Unit
   }
 
   companion object {
