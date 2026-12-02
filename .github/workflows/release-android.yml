@@ -30,7 +30,7 @@ jobs:
       - name: Run unit tests
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest
+          ./gradlew testDebugUnitTest :core:model:test
 
       - name: Decode release keystore
         env:
