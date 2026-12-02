@@ -21,8 +21,8 @@ class WorkManagerIndexingScheduler(
         .build()
 
     workManager.enqueueUniqueWork(
-      bookWorkName(bookId),
-      ExistingWorkPolicy.REPLACE,
+      UNIQUE_INDEXING_QUEUE,
+      ExistingWorkPolicy.APPEND_OR_REPLACE,
       request,
     )
   }
@@ -34,23 +34,20 @@ class WorkManagerIndexingScheduler(
         .build()
 
     workManager.enqueueUniqueWork(
-      PENDING_SWEEP_WORK_NAME,
-      ExistingWorkPolicy.KEEP,
+      UNIQUE_INDEXING_QUEUE,
+      ExistingWorkPolicy.APPEND_OR_REPLACE,
       request,
     )
   }
 
   override fun cancelBookIndexing(bookId: String) {
-    workManager.cancelUniqueWork(bookWorkName(bookId))
     workManager.cancelAllWorkByTag(bookTag(bookId))
   }
 
   companion object {
-    private const val PENDING_SWEEP_WORK_NAME = "justread_pending_indexing_sweep"
-    private const val TAG_PENDING_SWEEP = "justread_pending_indexing"
+    const val UNIQUE_INDEXING_QUEUE = "justread_pdf_indexing"
+    const val TAG_PENDING_SWEEP = "justread_pending_indexing"
 
-    private fun bookWorkName(bookId: String): String = "justread_index_$bookId"
-
-    private fun bookTag(bookId: String): String = "justread_tag_$bookId"
+    fun bookTag(bookId: String): String = "justread_tag_$bookId"
   }
 }
