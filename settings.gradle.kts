@@ -1,4 +1,5 @@
 pluginManagement {
+  includeBuild("build-logic")
   repositories {
     google {
       content {
@@ -33,3 +34,6 @@ plugins {
 rootProject.name = "Just Read"
 
 include(":app")
+include(":core:model")
+include(":core:database")
+include(":core:data")

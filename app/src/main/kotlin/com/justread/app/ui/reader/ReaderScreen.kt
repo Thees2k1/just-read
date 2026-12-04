@@ -1,5 +1,8 @@
 package com.justread.app.ui.reader
 
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -45,18 +48,22 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,6 +79,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -82,11 +90,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.justread.app.data.model.ChapterItem
-import com.justread.app.data.model.ReaderTheme
 import com.justread.app.ui.theme.ReaderStyles
+import com.justread.app.ui.theme.ReaderTheme
+import com.justread.core.model.ChapterItem
 import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
@@ -97,12 +104,29 @@ fun ReaderScreen(
   onBack: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val listState = rememberLazyListState()
   val scope = rememberCoroutineScope()
   var didInitialScroll by remember { mutableStateOf(false) }
 
-  // Restore saved reading page once PDF page count is ready.
+  val relinkPicker =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+      if (uri != null) {
+        runCatching {
+          context.contentResolver.takePersistableUriPermission(
+            uri,
+            Intent.FLAG_GRANT_READ_URI_PERMISSION,
+          )
+        }
+        didInitialScroll = false
+        viewModel.relinkPdf(uri.toString())
+      }
+    }
+
+  // Restore saved or search-targeted reading page once PDF page count is ready.
   LaunchedEffect(uiState.totalPages, uiState.initialScrollPage) {
     if (uiState.totalPages > 0 && !didInitialScroll) {
       val targetIdx = (uiState.initialScrollPage - 1).coerceIn(0, uiState.totalPages - 1)
@@ -231,7 +255,51 @@ fun ReaderScreen(
       )
     }
 
-    // Layer 6: Blocking loading overlay on initial PDF open.
+    // Layer 6: Error / unavailable file recovery view.
+    if (!uiState.isLoading && uiState.errorMessage != null) {
+      Box(
+        modifier = Modifier.fillMaxSize().background(theme.background).padding(24.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.LinkOff,
+            contentDescription = null,
+            tint = theme.accent,
+            modifier = Modifier.size(56.dp),
+          )
+          Text(
+            text = if (uiState.isFileUnavailable) "PDF File Unavailable" else "Cannot Open PDF",
+            style = MaterialTheme.typography.headlineSmall,
+            color = theme.foreground,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+          )
+          Text(
+            text = uiState.errorMessage.orEmpty(),
+            style = MaterialTheme.typography.bodyMedium,
+            color = theme.foreground.copy(alpha = 0.78f),
+            textAlign = TextAlign.Center,
+          )
+          if (uiState.isFileUnavailable) {
+            Button(onClick = { relinkPicker.launch(arrayOf("application/pdf")) }) {
+              Text("Relink PDF")
+            }
+            OutlinedButton(onClick = { viewModel.removeBook(onRemoved = onBack) }) {
+              Text("Remove from Library")
+            }
+          }
+          TextButton(onClick = onBack) {
+            Text("Back to Library", color = theme.accent)
+          }
+        }
+      }
+    }
+
+    // Layer 7: Blocking loading overlay on initial PDF open.
     if (uiState.isLoading) {
       Box(
         modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)),

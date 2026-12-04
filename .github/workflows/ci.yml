@@ -33,7 +33,7 @@ jobs:
       - name: Run debug unit tests
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest
+          ./gradlew testDebugUnitTest :core:model:test
 
   website-build:
     name: Website Build
